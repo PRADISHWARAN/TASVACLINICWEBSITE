@@ -83,9 +83,8 @@
         <select id="name_prefix" required>
           <option value="" disabled selected>Select</option>
           <option>Mr</option><option>Mrs</option><option>Ms</option><option>Dr</option>
-          <option>Master</option><option>Baby</option><option value="__other__">Other</option>
+          <option>Master</option><option>Baby</option><option>B/O</option>
         </select>
-        <input type="text" class="other-input" id="name_prefix_other" placeholder="Please specify">
       </div>
 
       <div class="field">
@@ -131,7 +130,32 @@
 
     <fieldset>
       <legend>Referral</legend>
-      <div class="field"><label for="referred_by">Referred by</label><input type="text" id="referred_by"></div>
+      <div class="field">
+        <label for="referred_by">Referred by</label>
+        <select id="referred_by">
+          <option value="" selected>Select (optional)</option>
+          <option value="Google Maps">Google Maps</option>
+          <option value="Instagram">Instagram</option>
+          <option value="Practo">Practo</option>
+          <option value="Friends">Friends</option>
+          <option value="Colleagues">Colleagues</option>
+          <option value="Doctor">Doctor</option>
+          <option value="Walking By /Signage">Walking By /Signage</option>
+          <option value="Nearby">Nearby</option>
+          <option value="Staff">Staff</option>
+          <option value="Manipal Hospital">Manipal Hospital</option>
+          <option value="Spandana Hospital">Spandana Hospital</option>
+          <option value="Raksha Clinic">Raksha Clinic</option>
+          <option value="Dr. Krithi">Dr. Krithi</option>
+          <option value="Dr.Sharath">Dr.Sharath</option>
+          <option value="Dr.Manoj">Dr.Manoj</option>
+          <option value="Dr.Nikitha Ramesh">Dr.Nikitha Ramesh</option>
+          <option value="Dr.Tinnu">Dr.Tinnu</option>
+          <option value="Dr. Kalpashree">Dr. Kalpashree</option>
+          <option value="Dr.Mayoor">Dr.Mayoor</option>
+          <option value="Dr.Zeeshan">Dr.Zeeshan</option>
+        </select>
+      </div>
     </fieldset>
 
     <button type="submit" id="submit-btn">Submit registration</button>
@@ -166,16 +190,21 @@
   var statusEl = document.getElementById("status");
   var submitBtn = document.getElementById("submit-btn");
 
-  document.getElementById("date_of_birth").addEventListener("input", function () {
-    var ageField = document.getElementById("age");
-    var dob = new Date(this.value + "T00:00:00");
-    if (!this.value || isNaN(dob.getTime())) { ageField.value = ""; return; }
+  function computeAgeFromDob(dobStr) {
+    if (!dobStr) return "";
+    var dob = new Date(dobStr + "T00:00:00");
+    if (isNaN(dob.getTime())) return "";
     var today = new Date();
     var age = today.getFullYear() - dob.getFullYear();
     var hadBirthdayThisYear = today.getMonth() > dob.getMonth() || (today.getMonth() === dob.getMonth() && today.getDate() >= dob.getDate());
     if (!hadBirthdayThisYear) age--;
-    ageField.value = age >= 0 ? age : "";
-  });
+    return age >= 0 ? String(age) : "";
+  }
+  function syncAgeFromDob() {
+    document.getElementById("age").value = computeAgeFromDob(document.getElementById("date_of_birth").value);
+  }
+  document.getElementById("date_of_birth").addEventListener("input", syncAgeFromDob);
+  document.getElementById("date_of_birth").addEventListener("change", syncAgeFromDob);
 
   document.querySelectorAll("select").forEach(function (select) {
     var otherInput = document.getElementById(select.id + "_other");
@@ -215,19 +244,20 @@
 
     var name = textValue("patient_name");
     var dob = textValue("date_of_birth");
+    syncAgeFromDob();
 
     var row = {
       name_prefix: selectValue("name_prefix"),
       patient_name: name,
       date_of_birth: dob,
       gender: selectValue("gender"),
-      age: textValue("age"),
+      age: textValue("age") || computeAgeFromDob(dob) || null,
       mobile_number: textValue("mobile_number"),
       no_phone_number: false, // a registration always has a phone number; the option to skip it was removed
       flat_house_building: textValue("flat_house_building"),
       colony_street_locality: textValue("colony_street_locality"),
       pincode: textValue("pincode"),
-      referred_by: textValue("referred_by"),
+      referred_by: selectValue("referred_by"),
       source_row_ref: ref || ("web-form-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8)),
     };
 
