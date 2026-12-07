@@ -214,6 +214,8 @@
   var urlDob = params.get("dob") || "";
 
   var prefill = null; // appointment_prefill row, once fetched
+  var hasClash = false;
+  var slotFetchSeq = 0;
 
   function fmtTimeLabel(hhmm) {
     var parts = hhmm.split(":"); var h = parseInt(parts[0], 10); var m = parts[1];
@@ -223,7 +225,41 @@
   }
 
   function populateTimeSlots(dateStr) {
+  async function fetchBookedForDate(dateStr) {
+    var dayStartIso = dateStr + "T00:00:00+05:30";
+    var dayEndIso = dateStr + "T23:59:59+05:30";
+    try {
+      var url = SUPABASE_URL + "/rest/v1/booked_appointments?select=id,start_at,end_at"
+        + "&start_at=lt." + encodeURIComponent(dayEndIso)
+        + "&end_at=gt." + encodeURIComponent(dayStartIso);
+      var res = await fetch(url, { headers: { "apikey": SUPABASE_ANON_KEY, "Authorization": "Bearer " + SUPABASE_ANON_KEY } });
+      if (!res.ok) { console.error("Booked slots lookup failed:", res.status, await res.text()); return []; }
+      return await res.json();
+    } catch (err) {
+      console.error("Booked slots lookup failed:", err);
+      return [];
+    }
+  }
+
+  function isSlotBooked(dateStr, hhmm1, hhmm2, bookedRows) {
+    if (!bookedRows || !bookedRows.length) return false;
+    var slotStartMs = new Date(dateStr + "T" + hhmm1 + ":00+05:30").getTime();
+    var slotEndMs = new Date(dateStr + "T" + hhmm2 + ":00+05:30").getTime();
+    for (var i = 0; i < bookedRows.length; i++) {
+      var b = bookedRows[i];
+      if (!b.start_at) continue;
+      var bStart = new Date(b.start_at).getTime();
+      var bEnd = b.end_at ? new Date(b.end_at).getTime() : bStart + SLOT_MINUTES * 60000;
+      if (bStart < slotEndMs && bEnd > slotStartMs) return true;
+    }
+    return false;
+  }
+
+  async function populateTimeSlots(dateStr) {
     var select = document.getElementById("preferred_time");
+    var banner = document.getElementById("clash-banner");
+    hasClash = false;
+    submitBtn.disabled = false;
     select.innerHTML = "";
     if (!dateStr) { select.disabled = true; select.innerHTML = '<option value="">Pick a date first</option>'; return; }
 
@@ -246,6 +282,12 @@
       return;
     }
 
+    var seq = ++slotFetchSeq;
+    select.disabled = true;
+    select.innerHTML = '<option value="">Checking availability…</option>';
+    var bookedRows = await fetchBookedForDate(dateStr);
+    if (seq !== slotFetchSeq) return; // user picked another date while loading
+
     select.disabled = false;
 
     // A first visit always needs the doctor, so only her window is offered.
@@ -260,6 +302,7 @@
     var cur = start[0] * 60 + start[1];
     var endMin = end[0] * 60 + end[1];
     var offeredConsult = 0, offeredProcedure = 0;
+    var offeredConsult = 0, offeredProcedure = 0, availableSlots = 0;
     while (cur + SLOT_MINUTES <= endMin) {
       var h1 = Math.floor(cur / 60), m1 = cur % 60;
       var next = cur + SLOT_MINUTES;
@@ -268,14 +311,28 @@
       var hhmm2 = (h2 < 10 ? "0" : "") + h2 + ":" + (m2 < 10 ? "0" : "") + m2;
       var label = fmtTimeLabel(hhmm1) + " – " + fmtTimeLabel(hhmm2);
       var withDoctor = !!docWindow && hhmm1 >= docWindow.open && hhmm2 <= docWindow.close;
+      var booked = isSlotBooked(dateStr, hhmm1, hhmm2, bookedRows);
 
       if (withDoctor) {
         offeredConsult++;
         // value stays the clean label — it's what gets stored and clash-checked
         opts.push('<option value="' + label + '">' + label + "</option>");
+        if (booked) {
+          opts.push('<option value="' + label + '" disabled>' + label + " — not available</option>");
+        } else {
+          availableSlots++;
+          // value stays the clean label — it's what gets stored and clash-checked
+          opts.push('<option value="' + label + '">' + label + "</option>");
+        }
       } else if (!isNewPatient) {
         offeredProcedure++;
         opts.push('<option value="' + label + '">' + label + " — repeat sessions only</option>");
+        if (booked) {
+          opts.push('<option value="' + label + '" disabled>' + label + " — not available</option>");
+        } else {
+          availableSlots++;
+          opts.push('<option value="' + label + '">' + label + " — repeat sessions only</option>");
+        }
       }
       cur = next;
     }
@@ -283,6 +340,14 @@
     if (offeredConsult === 0 && offeredProcedure === 0) {
       select.disabled = true;
       select.innerHTML = '<option value="">No slots that day</option>';
+      submitBtn.disabled = true;
+    } else if (availableSlots === 0) {
+      select.disabled = true;
+      select.innerHTML = '<option value="">No available slots that day</option>';
+      banner.className = "banner critical";
+      banner.style.display = "block";
+      banner.textContent = "All appointment slots on this day are already booked — please pick another date.";
+      submitBtn.disabled = true;
     } else {
       select.innerHTML = opts.join("");
     }
@@ -376,17 +441,65 @@
     populateTimeSlots(dateInput.value);
   });
 
+  function markOptionUnavailable(timeSelect, value) {
+    for (var i = 0; i < timeSelect.options.length; i++) {
+      var opt = timeSelect.options[i];
+      if (opt.value === value) {
+        opt.disabled = true;
+        if (opt.textContent.indexOf("not available") === -1) {
+          opt.textContent = value + " — not available";
+        }
+        break;
+      }
+    }
+  }
+
+  function restoreDateBanner(dateStr) {
+    var banner = document.getElementById("clash-banner");
+    var closure = dateStr ? closureFor(dateStr) : null;
+    if (closure && closure.opens_at) {
+      banner.className = "banner";
+      banner.style.display = "block";
+      banner.textContent = "Shorter day: the clinic is open only " + fmtTimeLabel(closure.opens_at.slice(0, 5)) +
+        " – " + fmtTimeLabel(closure.closes_at.slice(0, 5)) + (closure.note ? " (" + closure.note + ")" : "") + ".";
+    } else {
+      banner.style.display = "none";
+    }
+  }
+
+  var clashCheckSeq = 0;
+
   document.getElementById("preferred_time").addEventListener("change", async function () {
     var timeSelect = this;
     var banner = document.getElementById("clash-banner");
     if (!dateInput.value || !timeSelect.value) return;
     var result = await checkClash(dateInput.value, timeSelect.value);
+    var selectedDate = dateInput.value;
+    var selectedTime = timeSelect.value;
+    if (!selectedDate || !selectedTime) {
+      hasClash = false;
+      submitBtn.disabled = false;
+      return;
+    }
+    var seq = ++clashCheckSeq;
+    hasClash = false;
+    submitBtn.disabled = true;
+    statusEl.className = "status";
+    var result = await checkClash(selectedDate, selectedTime);
+    if (seq !== clashCheckSeq) return;
     if (result.clash) {
+      hasClash = true;
+      submitBtn.disabled = true;
+      markOptionUnavailable(timeSelect, selectedTime);
       banner.className = "banner critical";
       banner.style.display = "block";
       banner.textContent = "That slot looks taken — pick another time, or submit anyway and our team will find you the closest available slot.";
+      banner.textContent = "This slot is not available — another appointment or procedure is already scheduled at this time. Please pick another time.";
     } else {
       banner.style.display = "none";
+      hasClash = false;
+      submitBtn.disabled = false;
+      restoreDateBanner(selectedDate);
     }
   });
 
@@ -436,7 +549,32 @@
     if (!form.reportValidity()) return;
 
     var timeVal = document.getElementById("preferred_time").value;
+    var dateVal = document.getElementById("preferred_date").value;
+    var timeSelect = document.getElementById("preferred_time");
+    var timeVal = timeSelect.value;
     if (!timeVal) { setStatus("error", "Please choose a time."); return; }
+
+    if (hasClash) {
+      setStatus("error", "This slot is not available — please choose another time.");
+      return;
+    }
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Checking availability…";
+    statusEl.className = "status";
+
+    var clashResult = await checkClash(dateVal, timeVal);
+    if (clashResult.clash) {
+      hasClash = true;
+      markOptionUnavailable(timeSelect, timeVal);
+      var banner = document.getElementById("clash-banner");
+      banner.className = "banner critical";
+      banner.style.display = "block";
+      banner.textContent = "This slot is not available — another appointment or procedure is already scheduled at this time. Please pick another time.";
+      setStatus("error", "This slot is not available — please choose another time.");
+      submitBtn.textContent = "Request this appointment";
+      return;
+    }
 
     var row = {
       patient_type: (prefill && prefill.patient_type) || (urlName ? "new" : "existing"),
@@ -444,6 +582,7 @@
       dob: document.getElementById("dob").value || null,
       mobile_number: document.getElementById("mobile_number").value.trim(),
       preferred_date: document.getElementById("preferred_date").value,
+      preferred_date: dateVal,
       preferred_time: timeVal,
       reason_for_visit: document.getElementById("reason").value.trim() || null,
       chat_transcript: (prefill && prefill.chat_transcript) || "",
