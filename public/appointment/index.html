@@ -224,7 +224,6 @@
     return h12 + ":" + m + " " + ampm;
   }
 
-  function populateTimeSlots(dateStr) {
   async function fetchBookedForDate(dateStr) {
     var dayStartIso = dateStr + "T00:00:00+05:30";
     var dayEndIso = dateStr + "T23:59:59+05:30";
@@ -301,7 +300,6 @@
     var end = hours.close.split(":").map(Number);
     var cur = start[0] * 60 + start[1];
     var endMin = end[0] * 60 + end[1];
-    var offeredConsult = 0, offeredProcedure = 0;
     var offeredConsult = 0, offeredProcedure = 0, availableSlots = 0;
     while (cur + SLOT_MINUTES <= endMin) {
       var h1 = Math.floor(cur / 60), m1 = cur % 60;
@@ -315,8 +313,6 @@
 
       if (withDoctor) {
         offeredConsult++;
-        // value stays the clean label — it's what gets stored and clash-checked
-        opts.push('<option value="' + label + '">' + label + "</option>");
         if (booked) {
           opts.push('<option value="' + label + '" disabled>' + label + " — not available</option>");
         } else {
@@ -326,7 +322,6 @@
         }
       } else if (!isNewPatient) {
         offeredProcedure++;
-        opts.push('<option value="' + label + '">' + label + " — repeat sessions only</option>");
         if (booked) {
           opts.push('<option value="' + label + '" disabled>' + label + " — not available</option>");
         } else {
@@ -472,8 +467,6 @@
   document.getElementById("preferred_time").addEventListener("change", async function () {
     var timeSelect = this;
     var banner = document.getElementById("clash-banner");
-    if (!dateInput.value || !timeSelect.value) return;
-    var result = await checkClash(dateInput.value, timeSelect.value);
     var selectedDate = dateInput.value;
     var selectedTime = timeSelect.value;
     if (!selectedDate || !selectedTime) {
@@ -493,10 +486,8 @@
       markOptionUnavailable(timeSelect, selectedTime);
       banner.className = "banner critical";
       banner.style.display = "block";
-      banner.textContent = "That slot looks taken — pick another time, or submit anyway and our team will find you the closest available slot.";
       banner.textContent = "This slot is not available — another appointment or procedure is already scheduled at this time. Please pick another time.";
     } else {
-      banner.style.display = "none";
       hasClash = false;
       submitBtn.disabled = false;
       restoreDateBanner(selectedDate);
@@ -548,7 +539,6 @@
     e.preventDefault();
     if (!form.reportValidity()) return;
 
-    var timeVal = document.getElementById("preferred_time").value;
     var dateVal = document.getElementById("preferred_date").value;
     var timeSelect = document.getElementById("preferred_time");
     var timeVal = timeSelect.value;
@@ -581,7 +571,6 @@
       patient_name: document.getElementById("patient_name").value.trim(),
       dob: document.getElementById("dob").value || null,
       mobile_number: document.getElementById("mobile_number").value.trim(),
-      preferred_date: document.getElementById("preferred_date").value,
       preferred_date: dateVal,
       preferred_time: timeVal,
       reason_for_visit: document.getElementById("reason").value.trim() || null,
@@ -589,9 +578,7 @@
       intake_ref: ref || null,
     };
 
-    submitBtn.disabled = true;
     submitBtn.textContent = "Submitting…";
-    statusEl.className = "status";
 
     try {
       var res = await fetch(SUPABASE_URL + "/rest/v1/appointment_submissions", {
